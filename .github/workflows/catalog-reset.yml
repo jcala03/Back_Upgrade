@@ -10,6 +10,8 @@ concurrency:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    env:
+      RESET_SHA: ${{ github.sha }}
     steps:
       - uses: appleboy/ssh-action@v1.2.2
         with:
@@ -17,19 +19,20 @@ jobs:
           username: u497825029
           password: ${{ secrets.HOSTINGER_PASSWORD }}
           port: 65002
+          command_timeout: 10m
+          envs: RESET_SHA
           script: |
-            set -eu
+            bash -se <<'REMOTE'
+            set -euo pipefail
+            umask 077
+            exec 9>"$HOME/.upgrade79-deploy.lock"
+            flock -w 900 9
             cd /home/u497825029/domains/crmupgradecol.com/laravel
-            php <<'PHP'
-            <?php
-            require 'vendor/autoload.php';
-            $app = require 'bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            $db = Illuminate\Support\Facades\DB::connection();
-            foreach ($db->select('SHOW TABLES') as $row) {
-                $table = array_values((array) $row)[0];
-                echo $table.' '.$db->table($table)->count().PHP_EOL;
-            }
-            echo 'FOREIGN_KEYS '.json_encode($db->select('SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL')).PHP_EOL;
-            echo 'DB_TOOLS '.(is_executable('/usr/bin/mysqldump') ? 'dump' : 'no-dump').PHP_EOL;
-            PHP
+            git fetch origin codex/mercedes-reset
+            test "$(git rev-parse FETCH_HEAD)" = "$RESET_SHA"
+            PRIVATE=$(mktemp -d "$HOME/upgrade79-catalog-reset-XXXXXX")
+            git show "$RESET_SHA:ops/catalog-reset/reset.php" > "$PRIVATE/reset.php"
+            git show "$RESET_SHA:ops/catalog-reset/mercedes.json" > "$PRIVATE/mercedes.json"
+            php -l "$PRIVATE/reset.php"
+            php "$PRIVATE/reset.php"
+            REMOTE
