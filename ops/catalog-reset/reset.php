@@ -41,8 +41,9 @@ foreach (DB::select('SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WH
 function operation(string $controller, array $payload): array {
     global $admin, $app;
     $request = Request::create('/api/admin/catalog-reset', 'POST', $payload);
-    $request->setUserResolver(fn () => $admin);
     $app->instance('request', $request);
+    $request->setUserResolver(fn () => $admin);
+    Illuminate\Support\Facades\Auth::setUser($admin);
     return $app->make('App\\Http\\Controllers\\Api\\'.$controller)->store($request)->getData(true)['data'];
 }
 function loadCatalog(array $manifest): array {
@@ -157,7 +158,7 @@ try {
     }
     DB::statement('SET FOREIGN_KEY_CHECKS=1');
     file_put_contents($backup.'/ERROR.txt', (string)$error);
-    echo 'RESET_FAILED '.get_class($error).' '.($error instanceof Illuminate\Validation\ValidationException ? json_encode($error->errors()) : $error->getCode()).PHP_EOL;
+    echo 'RESET_FAILED '.get_class($error).' '.($error instanceof Illuminate\Validation\ValidationException ? json_encode($error->errors()) : ($error instanceof Symfony\Component\HttpKernel\Exception\HttpException ? $error->getMessage() : $error->getCode())).PHP_EOL;
     $failure = true;
 } finally {
     if (!$destructive || isset($summary) || $failure) { Artisan::call('up'); }
