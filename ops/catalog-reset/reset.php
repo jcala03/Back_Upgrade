@@ -19,6 +19,15 @@ $preserve = ['migrations','users','user_capabilities','password_reset_tokens','p
 $tables = array_map(fn ($r) => array_values((array) $r)[0], DB::select('SHOW TABLES'));
 $targets = array_values(array_diff($tables, $preserve));
 $foreign = DB::select('SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL');
+$generated = [];
+foreach (DB::select("SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND EXTRA LIKE '%GENERATED%'") as $column) {
+    $generated[$column->TABLE_NAME][] = $column->COLUMN_NAME;
+}
+function restoreRows(string $table, array $rows): void {
+    global $generated;
+    $rows = array_map(fn ($row) => array_diff_key($row, array_flip($generated[$table] ?? [])), $rows);
+    foreach (array_chunk($rows,25) as $chunk) { DB::table($table)->insert($chunk); }
+}
 foreach ($foreign as $key) {
     if (in_array($key->TABLE_NAME, $preserve) && in_array($key->REFERENCED_TABLE_NAME, $targets)) {
         throw new RuntimeException('Preserved data depends on reset table');
@@ -104,7 +113,7 @@ try {
     DB::beginTransaction();
     foreach ($targets as $table) { DB::table($table)->delete(); }
     foreach ($targets as $table) {
-        foreach (array_chunk($restored[$table],25) as $chunk) { DB::table($table)->insert($chunk); }
+        restoreRows($table, $restored[$table]);
         if (DB::table($table)->count()!==count($restored[$table])) { throw new RuntimeException('Restore rehearsal mismatch'); }
     }
     DB::rollBack();
@@ -142,12 +151,13 @@ try {
         DB::statement('SET FOREIGN_KEY_CHECKS=0');
         foreach ($targets as $table) { DB::statement('TRUNCATE TABLE `'.$table.'`'); }
         DB::transaction(function () use ($targets,$snapshots) {
-            foreach ($targets as $table) { foreach (array_chunk($snapshots[$table],25) as $chunk) { DB::table($table)->insert($chunk); } }
+            foreach ($targets as $table) { restoreRows($table, $snapshots[$table]); }
         });
         echo 'Original target rows restored from private backup.'.PHP_EOL;
     }
     DB::statement('SET FOREIGN_KEY_CHECKS=1');
-    echo 'RESET_FAILED '.get_class($error).' '.($error instanceof Illuminate\Validation\ValidationException ? json_encode($error->errors()) : $error->getMessage()).PHP_EOL;
+    file_put_contents($backup.'/ERROR.txt', (string)$error);
+    echo 'RESET_FAILED '.get_class($error).' '.($error instanceof Illuminate\Validation\ValidationException ? json_encode($error->errors()) : $error->getCode()).PHP_EOL;
     $failure = true;
 } finally {
     if (!$destructive || isset($summary) || $failure) { Artisan::call('up'); }
