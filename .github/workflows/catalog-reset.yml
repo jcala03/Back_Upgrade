@@ -1,0 +1,35 @@
+name: Authorized catalog reset
+on:
+  push:
+    branches: [codex/mercedes-reset]
+permissions:
+  contents: read
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: 212.85.29.152
+          username: u497825029
+          password: ${{ secrets.HOSTINGER_PASSWORD }}
+          port: 65002
+          script: |
+            set -eu
+            cd /home/u497825029/domains/crmupgradecol.com/laravel
+            php <<'PHP'
+            <?php
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $db = Illuminate\Support\Facades\DB::connection();
+            foreach ($db->select('SHOW TABLES') as $row) {
+                $table = array_values((array) $row)[0];
+                echo $table.' '.$db->table($table)->count().PHP_EOL;
+            }
+            echo 'FOREIGN_KEYS '.json_encode($db->select('SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL')).PHP_EOL;
+            echo 'DB_TOOLS '.(is_executable('/usr/bin/mysqldump') ? 'dump' : 'no-dump').PHP_EOL;
+            PHP
